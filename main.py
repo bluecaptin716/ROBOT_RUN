@@ -1,103 +1,94 @@
 import argparse
 import sys
 import time
+from contextlib import closing
 
 from game import Game
-from input_handler import Keyboard
+from pi_display import (
+    DEFAULT_ROTATION, DEFAULT_SPI_HZ, DEFAULT_Y_OFFSET, FramePresenter, PiDisplay,
+)
 from renderer import Renderer
-from settings import HEIGHT, TICKS_PER_SECOND, WIDTH
-from sound import Sound
+from settings import TICKS_PER_SECOND
+
+SECONDS_PER_TICK = 1 / TICKS_PER_SECOND
+BUTTON_CHECKS_PER_TICK = 2
 
 
-class DesktopDisplay:
+def run(game, device, renderer):
+    input_time = time.monotonic()
+    with closing(FramePresenter(device)) as lcd:
+        first_picture = renderer.render(game)
+        lcd.submit(first_picture)
+        last_screen = (game.state, game.countdown)
 
-    def __init__(self, scale=2):
-        import tkinter as tk
-        from PIL import Image, ImageTk
-
-        self.root = tk.Tk()
-        self.root.title("ROBOT RUN")
-        self.root.resizable(False, False)
-        self.size = (WIDTH * scale, HEIGHT * scale)
-        self.running = True
-        self.controls = Keyboard(self.root)
-        self.photo = ImageTk.PhotoImage(Image.new("RGB", self.size), master=self.root)
-        self.label = tk.Label(self.root, image=self.photo, borderwidth=0, highlightthickness=0)
-        self.label.pack()
-        self.root.protocol("WM_DELETE_WINDOW", self.request_close)
-        self.root.focus_set()
-
-    def request_close(self):
-        self.running = False
-
-    def poll(self):
-        self.root.update()
-
-    def show(self, image):
-        from PIL import Image
-
-        if image.size != self.size:
-            image = image.resize(self.size, Image.Resampling.NEAREST)
-        self.photo.paste(image)
-
-    def close(self):
-        self.running = False
-        self.root.destroy()
-
-
-def run(game, device, renderer, sound, pi=False):
-    step = 1 / TICKS_PER_SECOND
-    frame_interval = 1 / 20
-    previous = next_frame = time.monotonic()
-    accumulated = 0
-    sound.play("bgm")
-    while device.running:
-        device.poll()
-        if not device.running:
-            break
-        now = time.monotonic()
-        accumulated += min(now - previous, 0.25)
-        previous = now
-        while accumulated >= step:
+        while device.running:
+            for _ in range(BUTTON_CHECKS_PER_TICK):
+                input_time = wait_for_next_input(input_time)
+                device.poll()
             actions = device.controls.read()
             if "quit" in actions:
-                return
-            for event in game.tick(actions):
-                sound.play(event)
-            accumulated -= step
-        if now >= next_frame:
-            device.show(renderer.render(game, pi=pi))
-            next_frame += frame_interval
-            if next_frame < now:
-                next_frame = now + frame_interval
-        wake = min(now + step - accumulated, next_frame)
-        time.sleep(max(0, wake - time.monotonic()))
+                break
+
+            game.tick(actions)
+
+            screen = (game.state, game.countdown)
+            screen_changed = screen != last_screen
+            if should_draw(game, screen_changed, input_time):
+                picture = renderer.render(game)
+                lcd.submit(picture)
+                last_screen = screen
+
+
+def should_draw(game, screen_changed, input_time):
+    if not screen_changed:
+        if game.state != "PLAYING":
+            return False
+        if game.ticks % 2 == 1:
+            return False
+    delay = time.monotonic() - input_time
+    return delay < SECONDS_PER_TICK
+
+
+def wait_for_next_input(previous_time):
+    input_interval = SECONDS_PER_TICK / BUTTON_CHECKS_PER_TICK
+    next_time = previous_time + input_interval
+    now = time.monotonic()
+    if now < next_time:
+        time.sleep(next_time - now)
+    elif now - next_time > 0.05:
+        next_time = now
+    return next_time
+
+
+def read_display_options():
+    parser = argparse.ArgumentParser(description='ROBOT RUN의 시작 파일. 버튼을 읽고, 게임을 진행하고, 화면을 그린다.')
+    parser.add_argument("--lcd-y-offset", type=int, default=DEFAULT_Y_OFFSET, metavar="0..80")
+    parser.add_argument("--lcd-rotation", type=int, choices=(0, 90, 180, 270), default=DEFAULT_ROTATION)
+    default_speed_mhz = DEFAULT_SPI_HZ // 1_000_000
+    parser.add_argument("--spi-mhz", type=int, choices=(12, 24, 32, 48), default=default_speed_mhz)
+    args = parser.parse_args()
+    if not 0 <= args.lcd_y_offset <= 80:
+        parser.error("--lcd-y-offset 범위는 0~80입니다.")
+    return args
 
 
 def main():
-    parser = argparse.ArgumentParser(description='ROBOT RUN 실행. 기본값은 PC 창이며 --pi는 예시 ST7789 배선을 사용한다.')
-    parser.add_argument("--pi", action="store_true", help="use the supplied ST7789/GPIO wiring")
-    parser.add_argument("--scale", type=int, choices=(1, 2, 3, 4), default=2,
-                        help="desktop window scale (default: 2)")
-    args = parser.parse_args()
-    if args.pi:
-        from pi_display import PiDisplay
-        try:
-            device = PiDisplay()
-        except (ImportError, OSError, RuntimeError, NotImplementedError) as error:
-            sys.exit(f"ST7789/GPIO: {error}\nCheck requirements-pi.txt, SPI and the example wiring.")
-    else:
-        device = DesktopDisplay(args.scale)
+    options = read_display_options()
     try:
-        sound = Sound()
-        try:
-            run(Game(), device, Renderer(), sound, pi=args.pi)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            sound.close()
-    finally:
-        device.close()
+        speed_hz = options.spi_mhz * 1_000_000
+        device = PiDisplay(
+            y_offset=options.lcd_y_offset,
+            rotation=options.lcd_rotation,
+            baudrate=speed_hz,
+        )
+        with closing(device):
+            game = Game()
+            renderer = Renderer()
+            run(game, device, renderer)
+    except KeyboardInterrupt:
+        pass
+    except (ImportError, OSError, RuntimeError) as error:
+        sys.exit(f"게임 실행 실패: {error}\n라즈베리파이의 라이브러리와 SPI/GPIO 설정을 확인하세요.")
 
 
 if __name__ == "__main__":

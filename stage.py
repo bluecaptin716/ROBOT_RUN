@@ -1,4 +1,17 @@
-from enemy import Enemy
+import random
+
+from enemy import Boss, Enemy
+
+
+BOSS_STAGE_INTERVAL = 5
+NORMAL_ENEMY_COUNT = 6
+
+
+def is_boss_stage(number):
+    if number <= 0:
+        return False
+    remainder = number % BOSS_STAGE_INTERVAL
+    return remainder == 0
 
 
 class Stage:
@@ -12,34 +25,62 @@ class Stage:
               (922, 176, 24, 24), (1238, 176, 24, 24))
     platforms = ((258, 160, 60, 8), (656, 156, 58, 8), (996, 162, 42, 8))
     solids = ground + crates
+    surfaces = solids + platforms
     exit = (1354, 159, 30, 41)
 
     def __init__(self):
         self.lanes = []
-        for x, floor_y, width, _ in self.ground:
-            left = max(x + 5, 96)
-            end = min(x + width - 5, self.exit[0] - 44)
-            for cx, _, cw, _ in self.crates:
-                if x <= cx < x + width:
-                    self.add_lanes(left, cx - 5, floor_y)
-                    left = cx + cw + 5
+        for floor_x, floor_y, width, _ in self.ground:
+            floor_end = floor_x + width
+            left = max(floor_x + 5, 96)
+            end = min(floor_end - 5, self.exit[0] - 44)
+            for crate_x, _, crate_width, _ in self.crates:
+                if floor_x <= crate_x < floor_end:
+                    self.add_lanes(left, crate_x - 5, floor_y)
+                    left = crate_x + crate_width + 5
             self.add_lanes(left, end, floor_y)
         self.last_positions = ()
 
     def add_lanes(self, left, end, y):
-        while end - left >= 160:
-            self.lanes.append((left, left + 80 - Enemy.WIDTH, y))
-            left += 84
+        lane_width = 80
+        while end - left >= 2 * lane_width:
+            right = left + lane_width - Enemy.WIDTH
+            self.lanes.append((left, right, y))
+            left += lane_width + 4
         if end - left >= Enemy.WIDTH + 12:
             self.lanes.append((left, end - Enemy.WIDTH, y))
 
-    def spawn_enemies(self, rng):
+    def spawn_enemies(self, number=1):
+        if is_boss_stage(number):
+            boss = self.create_boss()
+            return [boss]
+
+        previous_stages = number - 1
+        cleared_bosses = previous_stages // BOSS_STAGE_INTERVAL
+        chosen_lanes = random.sample(self.lanes, NORMAL_ENEMY_COUNT)
+        chosen_lanes.sort()
         enemies = []
-        for left, right, y in sorted(rng.sample(self.lanes, 6)):
-            x = rng.randint(left, right)
-            enemies.append(Enemy(x, y, left, right))
-        if tuple(enemy.x for enemy in enemies) == self.last_positions:
+        positions = []
+        for left, right, floor_y in chosen_lanes:
+            x = random.randint(left, right)
+            enemy = Enemy(x, floor_y, left, right, bonus_hp=cleared_bosses)
+            enemies.append(enemy)
+            positions.append(x)
+        if tuple(positions) == self.last_positions:
             first = enemies[0]
-            first.x = first.left if first.x != first.left else first.right
-        self.last_positions = tuple(enemy.x for enemy in enemies)
+            if first.x == first.left:
+                first.x = first.right
+            else:
+                first.x = first.left
+            positions[0] = first.x
+        self.last_positions = tuple(positions)
         return enemies
+
+    def create_boss(self):
+        last_crate = self.crates[-1]
+        crate_x, _, crate_width, _ = last_crate
+        left = crate_x + crate_width + 5
+        exit_x = self.exit[0]
+        right = exit_x - Boss.WIDTH
+        middle = (left + right) // 2
+        return Boss(middle, self.floor_y, left, right)

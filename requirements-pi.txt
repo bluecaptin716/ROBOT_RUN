@@ -1,4 +1,1 @@
 -r requirements.txt
-Adafruit-Blinka
-adafruit-circuitpython-rgb-display
-numpy

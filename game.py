@@ -1,96 +1,167 @@
-import random
 import sys
-from pathlib import Path
+from math import ceil
 
+from enemy import Boss
 from game_object import overlaps
 from player import Player
 from record import DEFAULT_PATH, load_best, save_best
-from settings import HEIGHT, TICKS_PER_SECOND, WIDTH
-from stage import Stage
+from settings import BOSS_HEAL_HP, HEIGHT, MAX_HP, TICKS_PER_SECOND, WIDTH
+from stage import Stage, is_boss_stage
 
 
 class Game:
 
-    def __init__(self, save_path=None, seed=None):
-        self.save_path = Path(save_path) if save_path is not None else DEFAULT_PATH
-        self.best_stage = load_best(self.save_path)
-        self.rng = random.Random(seed)
+    def __init__(self):
+        self.best_stage = load_best(DEFAULT_PATH)
         self.stage = Stage()
         self.player = Player(self.stage)
         self.enemies = []
         self.bullets = []
+        self.boss_bullets = []
         self.state = "START"
         self.stage_number = 0
+        self.kills = 0
         self.ticks = 0
         self.remaining = 0
+
+    def tick(self, actions=()):
+        self.ticks += 1
+        if self.state == "START":
+            if "start" in actions:
+                self.enter_stage(1)
+        elif self.state == "PLAYING":
+            self.play(actions)
+        elif self.state in ("STAGE_CLEAR", "COUNTDOWN"):
+            self.advance_stage_timer()
+
+        if self.state == "GAME_OVER" and "restart" in actions:
+            self.player = Player(self.stage)
+            self.kills = 0
+            self.enter_stage(1)
+
+    def advance_stage_timer(self):
+        self.remaining -= 1
+        if self.remaining != 0:
+            return
+        if self.state == "STAGE_CLEAR":
+            self.state = "COUNTDOWN"
+            self.remaining = 3 * TICKS_PER_SECOND
+        else:
+            self.enter_stage(self.stage_number + 1)
+
+    def play(self, actions):
+        self.control_player(actions)
+        for enemy in self.enemies:
+            if isinstance(enemy, Boss):
+                shot = enemy.patrol_and_attack(self.player)
+                if shot is not None:
+                    self.boss_bullets.append(shot)
+            else:
+                enemy.update()
+        self.move_bullets()
+        self.check_enemy_contact()
+        self.move_boss_bullets()
+        self.check_stage_result()
+
+    def control_player(self, actions):
+        player = self.player
+        player.advance_timers()
+
+        direction = 0
+        if "left" in actions:
+            direction -= 1
+        if "right" in actions:
+            direction += 1
+        player.move(direction, self.stage)
+
+        if "jump" in actions:
+            player.jump()
+        player.fall(self.stage)
+        if "shoot" in actions:
+            bullet = player.shoot()
+            if bullet is not None:
+                self.bullets.append(bullet)
+
+    def move_bullets(self):
+        flying_bullets = []
+        for bullet in self.bullets:
+            still_flying = bullet.update(self.stage, self.enemies)
+            if still_flying:
+                flying_bullets.append(bullet)
+        self.bullets = flying_bullets
+
+    def move_boss_bullets(self):
+        if not self.boss_bullets:
+            return
+        flying_bullets = []
+        for shot in self.boss_bullets:
+            if shot.update(self.stage, self.player):
+                flying_bullets.append(shot)
+        self.boss_bullets = flying_bullets
+
+    def check_enemy_contact(self):
+        player_body = self.player.bounds
+        living_enemies = []
+        for enemy in self.enemies:
+            if enemy.hp <= 0:
+                self.on_enemy_defeated(enemy)
+                continue
+
+            living_enemies.append(enemy)
+            if overlaps(player_body, enemy.bounds):
+                self.player.hurt()
+        self.enemies = living_enemies
+
+    def on_enemy_defeated(self, enemy):
+        self.kills += 1
+        if isinstance(enemy, Boss):
+            self.boss_bullets.clear()
+            self.player.hp += BOSS_HEAL_HP
+            if self.player.hp > MAX_HP:
+                self.player.hp = MAX_HP
+
+    def check_stage_result(self):
+        fell_in_pit = self.player.y >= HEIGHT
+        if fell_in_pit or self.player.hp <= 0:
+            self.state = "GAME_OVER"
+            return
+
+        if is_boss_stage(self.stage_number) and len(self.enemies) > 0:
+            return
+        if overlaps(self.player.bounds, self.stage.exit):
+            self.state = "STAGE_CLEAR"
+            self.remaining = TICKS_PER_SECOND // 2
 
     def enter_stage(self, number):
         self.stage_number = number
         self.player.place_at_start(self.stage)
-        self.enemies = self.stage.spawn_enemies(self.rng)
+        self.enemies = self.stage.spawn_enemies(number)
         self.bullets = []
+        self.boss_bullets = []
         self.state = "PLAYING"
-        if number > self.best_stage:
-            self.best_stage = number
-            try:
-                self.best_stage = save_best(self.save_path, number)
-            except OSError as error:
-                print(f"최고 기록 저장 실패 ({self.save_path}): {error}", file=sys.stderr)
+        self.update_best_stage()
+
+    def update_best_stage(self):
+        if self.stage_number <= self.best_stage:
+            return
+        self.best_stage = self.stage_number
+        try:
+            self.best_stage = save_best(DEFAULT_PATH, self.stage_number)
+        except OSError as error:
+            print(f"최고 기록 저장 실패 ({DEFAULT_PATH}): {error}", file=sys.stderr)
 
     @property
     def countdown(self):
-        return (self.remaining + TICKS_PER_SECOND - 1) // TICKS_PER_SECOND
+        seconds_left = self.remaining / TICKS_PER_SECOND
+        return ceil(seconds_left)
 
     @property
     def camera_x(self):
-        center = self.player.x + self.player.width / 2
-        return int(max(0, min(center - WIDTH / 2, self.stage.width - WIDTH)))
-
-    def tick(self, actions=()):
-        self.ticks += 1
-        if self.state == "PLAYING":
-            return self.play(actions)
-        if self.state == "START" and "start" in actions:
-            self.enter_stage(1)
-        elif self.state == "GAME_OVER" and "restart" in actions:
-            self.player = Player(self.stage)
-            self.enter_stage(1)
-        elif self.state in ("STAGE_CLEAR", "COUNTDOWN"):
-            self.remaining -= 1
-            if self.remaining == 0:
-                if self.state == "STAGE_CLEAR":
-                    self.state = "COUNTDOWN"
-                    self.remaining = 3 * TICKS_PER_SECOND
-                else:
-                    self.enter_stage(self.stage_number + 1)
-        return []
-
-    def play(self, actions):
-        sounds = []
-        p = self.player
-        p.cooldown = max(0, p.cooldown - 1)
-        p.invincible = max(0, p.invincible - 1)
-        p.move(("right" in actions) - ("left" in actions), self.stage)
-        if "jump" in actions and p.jump():
-            sounds.append("jump")
-        p.fall(self.stage)
-        if "shoot" in actions:
-            bullet = p.shoot()
-            if bullet is not None:
-                self.bullets.append(bullet)
-                sounds.append("shoot")
-
-        for enemy in self.enemies:
-            enemy.update()
-        self.bullets = [b for b in self.bullets if b.update(self.stage, self.enemies)]
-        self.enemies = [e for e in self.enemies if e.hp > 0]
-        for enemy in self.enemies:
-            if overlaps(p.bounds, enemy.bounds) and p.hurt():
-                sounds.append("hurt")
-        if p.y >= HEIGHT or p.hp <= 0:
-            self.state = "GAME_OVER"
-        elif overlaps(p.bounds, self.stage.exit):
-            self.state = "STAGE_CLEAR"
-            self.remaining = TICKS_PER_SECOND // 2
-            sounds.append("clear")
-        return sounds
+        player_center = self.player.x + self.player.width / 2
+        left = player_center - WIDTH / 2
+        right_limit = self.stage.width - WIDTH
+        if left < 0:
+            left = 0
+        if left > right_limit:
+            left = right_limit
+        return int(left)

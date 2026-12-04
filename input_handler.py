@@ -1,69 +1,74 @@
-KEYS = {
-    "a": ("left",), "left": ("left",),
-    "d": ("right",), "right": ("right",),
-    "w": ("jump",), "up": ("jump",), "space": ("jump", "start"),
-    "z": ("shoot",), "j": ("shoot",),
-    "return": ("start",), "r": ("restart",), "escape": ("quit",),
+import time
+
+
+JOYSTICK_ACTIONS = {
+    27: ("left",),
+    23: ("right",),
+    17: ("jump",),
+    22: ("shoot",),
+    4: ("shoot", "start", "restart"),
+    5: ("jump",),
+    6: ("shoot",),
 }
+HELD_ACTIONS = {"left", "right", "shoot"}
+RELEASE_DEBOUNCE = 0.012
+QUIT_BUTTONS = {5, 6, 4}
+QUIT_HOLD_SECONDS = 2.0
 
 
-class InputHandler:
+class GPIOJoystick:
 
-    def __init__(self, mapping):
-        self.mapping = mapping
-        self.held = set()
-        self.pressed = set()
+    def __init__(self, open_input):
+        self.buttons = {}
+        for number in JOYSTICK_ACTIONS:
+            self.buttons[number] = open_input(number)
 
-    def change(self, key, down):
-        if key not in self.mapping:
+        self.held_pins = set()
+        self.new_actions = set()
+        self.released_at = {}
+        self.quit_started = None
+        self.quit_sent = False
+
+    def poll(self):
+        now = time.monotonic()
+        for number, button in self.buttons.items():
+            is_down = button.is_active
+            was_down = number in self.held_pins
+            if is_down == was_down:
+                continue
+
+            if is_down:
+                self.held_pins.add(number)
+                if number in self.released_at:
+                    time_since_release = now - self.released_at[number]
+                    if time_since_release < RELEASE_DEBOUNCE:
+                        continue
+                self.new_actions.update(JOYSTICK_ACTIONS[number])
+            else:
+                self.held_pins.remove(number)
+                self.released_at[number] = now
+        self.check_quit_buttons(now)
+
+    def check_quit_buttons(self, now):
+        for number in QUIT_BUTTONS:
+            if number not in self.held_pins:
+                self.quit_started = None
+                self.quit_sent = False
+                return
+
+        if self.quit_started is None:
+            self.quit_started = now
             return
-        if down and key not in self.held:
-            self.held.add(key)
-            self.pressed.update(self.mapping[key])
-        elif not down:
-            self.held.discard(key)
+        held_seconds = now - self.quit_started
+        if held_seconds >= QUIT_HOLD_SECONDS and not self.quit_sent:
+            self.new_actions.add("quit")
+            self.quit_sent = True
 
     def read(self):
-        actions = self.pressed.copy()
-        self.pressed.clear()
-        for key in self.held:
-            for action in self.mapping[key]:
-                if action in ("left", "right", "shoot"):
+        actions = self.new_actions.copy()
+        self.new_actions.clear()
+        for number in self.held_pins:
+            for action in JOYSTICK_ACTIONS[number]:
+                if action in HELD_ACTIONS:
                     actions.add(action)
         return actions
-
-    def clear(self):
-        self.held.clear()
-        self.pressed.clear()
-
-
-class Keyboard(InputHandler):
-
-    def __init__(self, root):
-        super().__init__(KEYS)
-        self.root = root
-        self.releases = {}
-        root.bind("<KeyPress>", self.press)
-        root.bind("<KeyRelease>", self.release)
-        root.bind("<FocusOut>", self.lose_focus)
-
-    def press(self, event):
-        key = event.keysym.lower()
-        if key in self.releases:
-            self.root.after_cancel(self.releases.pop(key))
-        self.change(key, True)
-
-    def release(self, event):
-        key = event.keysym.lower()
-        if key in self.held and key not in self.releases:
-            self.releases[key] = self.root.after_idle(self.finish_release, key)
-
-    def finish_release(self, key):
-        self.releases.pop(key, None)
-        self.change(key, False)
-
-    def lose_focus(self, event):
-        for callback in self.releases.values():
-            self.root.after_cancel(callback)
-        self.releases.clear()
-        self.clear()
