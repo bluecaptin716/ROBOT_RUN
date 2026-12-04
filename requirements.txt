@@ -1,4 +1,0 @@
-Pillow>=9.2
-numpy
-gpiozero>=2.0
-spidev>=3.5
