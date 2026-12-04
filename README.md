@@ -4,37 +4,9 @@
 
 ![실제 게임의 시작 화면과 공중 사격 장면](docs/preview.png)
 
-## Windows에서 시작하기
-
-PowerShell에서 Python과 Git을 설치합니다. Python이 이미 있다면 Tcl/Tk를 포함한 Python 3 환경을 사용하면 됩니다. 여기서는 3.12를 예로 듭니다. [Windows용 Python](https://www.python.org/downloads/windows/)
-
-```powershell
-winget install --id Python.Python.3.12 -e
-winget install --id Git.Git -e
-```
-
-새 PowerShell을 열고 ZIP을 풀어 **main.py가 있는 ROBOT_RUN 폴더**로 이동한 뒤 실행합니다. 가상환경을 활성화할 필요 없이 그 안의 Python을 직접 사용합니다.
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe main.py
-```
 
 **Enter**를 누르면 STAGE 1입니다. 기본 창은 480×480입니다. LCD와 같은 크기로 보려면 마지막 명령에 `--scale 1`을 붙이세요. 배율은 1~4를 지원합니다. VS Code에서는 이 폴더를 열고 **Python: Select Interpreter**에서 `.venv`를 선택한 뒤 `main.py`를 실행할 수 있습니다.
 
-## 조작
-
-| 동작 | Windows | 예제 조이스틱 |
-|---|---|---|
-| 시작 | Enter 또는 Space | 가운데 누름 |
-| 좌우 이동 | A / D 또는 ← / → | 좌 / 우 |
-| 점프 | Space / W / ↑ | 위 |
-| 사격 | Z 또는 J | 가운데 누름 또는 아래 |
-| 게임 오버 후 재시작 | R | 가운데 누름 |
-| 종료 | Esc 또는 창 닫기 | 실행한 SSH 터미널에서 Ctrl+C |
-
-이동하면서 점프할 수 있고, 발사 버튼을 누르고 있으면 공중에서도 0.25초 간격으로 연사합니다. 점프는 버튼을 새로 누를 때 시작합니다. 상자 위에 올라설 수 있고 높은 발판은 아래에서 뛰어올라 착지할 수 있습니다.
 
 ## 게임 규칙과 기록
 
