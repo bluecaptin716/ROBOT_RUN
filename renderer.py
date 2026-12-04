@@ -53,7 +53,8 @@ class Renderer:
         if game.state == "START":
             screen = self.title.copy()
             stamp(screen, self.title_robot, 113, 67)
-            self.text(screen, 11, 13, f"BEST {game.best_stage:02}", MINT)
+            self.text(screen, 11, 7, f"BEST STAGE {game.best_stage:02}", MINT)
+            self.text(screen, 11, 20, f"BEST KILLS {game.best_kills:02}", GOLD)
             return screen
 
         camera = game.camera_x
@@ -191,7 +192,8 @@ class Renderer:
         if game.state == "GAME_OVER":
             stamp(screen, self.game_over_panel, 8, 51)
             self.text(screen, 120, 117, f"STAGE {game.stage_number}", WHITE, 2, center=True)
-            self.text(screen, 120, 147, f"BEST STAGE  {game.best_stage}", GOLD, center=True)
+            self.text(screen, 120, 142, f"BEST STAGE  {game.best_stage}", GOLD, center=True)
+            self.text(screen, 120, 155, f"BEST KILLS  {game.best_kills}", GOLD, center=True)
         elif game.state in ("STAGE_CLEAR", "COUNTDOWN"):
             stamp(screen, self.clear_panel, 8, 67)
             if game.state == "COUNTDOWN":

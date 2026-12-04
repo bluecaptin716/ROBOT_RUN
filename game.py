@@ -4,7 +4,7 @@ from math import ceil
 from enemy import Boss
 from game_object import overlaps
 from player import Player
-from record import DEFAULT_PATH, load_best, save_best
+from record import DEFAULT_PATH, load_records, save_records
 from settings import BOSS_HEAL_HP, HEIGHT, MAX_HP, TICKS_PER_SECOND, WIDTH
 from stage import Stage, is_boss_stage
 
@@ -12,7 +12,7 @@ from stage import Stage, is_boss_stage
 class Game:
 
     def __init__(self):
-        self.best_stage = load_best(DEFAULT_PATH)
+        self.best_stage, self.best_kills = load_records(DEFAULT_PATH)
         self.stage = Stage()
         self.player = Player(self.stage)
         self.enemies = []
@@ -111,6 +111,8 @@ class Game:
             if overlaps(player_body, enemy.bounds):
                 self.player.hurt()
         self.enemies = living_enemies
+        if self.kills > self.best_kills:
+            self.update_records()
 
     def on_enemy_defeated(self, enemy):
         self.kills += 1
@@ -139,14 +141,13 @@ class Game:
         self.bullets = []
         self.boss_bullets = []
         self.state = "PLAYING"
-        self.update_best_stage()
+        self.update_records()
 
-    def update_best_stage(self):
-        if self.stage_number <= self.best_stage:
-            return
-        self.best_stage = self.stage_number
+    def update_records(self):
+        self.best_stage = max(self.best_stage, self.stage_number)
+        self.best_kills = max(self.best_kills, self.kills)
         try:
-            self.best_stage = save_best(DEFAULT_PATH, self.stage_number)
+            self.best_stage, self.best_kills = save_records(DEFAULT_PATH, self.best_stage, self.best_kills)
         except OSError as error:
             print(f"최고 기록 저장 실패 ({DEFAULT_PATH}): {error}", file=sys.stderr)
 
